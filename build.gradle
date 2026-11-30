@@ -1,0 +1,303 @@
+def obfuscatedMinecraft = stonecutter.eval(stonecutter.current.version, '<26')
+ext.obfuscatedMinecraft = obfuscatedMinecraft
+apply plugin: obfuscatedMinecraft ? 'net.fabricmc.fabric-loom-remap' : 'net.fabricmc.fabric-loom'
+def javaVersion = (project.java_version as String).toInteger()
+
+// 26.3 moved most of blaze3d into renderpearl, source is written against 26.2 so just rewrite it
+def renderpearlMoves = [
+	'com.mojang.blaze3d.GpuFormat'                     : 'com.mojang.renderpearl.api.GpuFormat',
+	'com.mojang.blaze3d.IndexType'                     : 'com.mojang.renderpearl.api.pipeline.IndexType',
+	'com.mojang.blaze3d.PrimitiveTopology'             : 'com.mojang.renderpearl.api.pipeline.PrimitiveTopology',
+	'com.mojang.blaze3d.buffers.GpuBuffer'             : 'com.mojang.renderpearl.api.buffers.GpuBuffer',
+	'com.mojang.blaze3d.pipeline.BindGroupLayout'      : 'com.mojang.renderpearl.api.pipeline.BindGroupLayout',
+	'com.mojang.blaze3d.pipeline.BlendFunction'        : 'com.mojang.renderpearl.api.pipeline.BlendFunction',
+	'com.mojang.blaze3d.pipeline.ColorTargetState'     : 'com.mojang.renderpearl.api.pipeline.ColorTargetState',
+	'com.mojang.blaze3d.pipeline.DepthStencilState'    : 'com.mojang.renderpearl.api.pipeline.DepthStencilState',
+	'com.mojang.blaze3d.pipeline.RenderPipeline'       : 'com.mojang.renderpearl.api.pipeline.RenderPipeline',
+	'com.mojang.blaze3d.platform.CompareOp'            : 'com.mojang.renderpearl.api.pipeline.CompareOp',
+	'com.mojang.blaze3d.shaders.UniformType'           : 'com.mojang.renderpearl.api.pipeline.UniformType',
+	'com.mojang.blaze3d.shaders.ShaderType'            : 'com.mojang.renderpearl.api.pipeline.ShaderType',
+	'com.mojang.blaze3d.systems.CommandEncoder'        : 'com.mojang.renderpearl.api.commands.CommandEncoder',
+	'com.mojang.blaze3d.systems.GpuDevice'             : 'com.mojang.renderpearl.api.device.GpuDevice',
+	'com.mojang.blaze3d.systems.RenderPass'            : 'com.mojang.renderpearl.api.commands.RenderPass',
+	'com.mojang.blaze3d.textures.'                     : 'com.mojang.renderpearl.api.textures.',
+	'com.mojang.blaze3d.vertex.VertexFormat'           : 'com.mojang.renderpearl.api.vertex.VertexFormat',
+]
+renderpearlMoves += renderpearlMoves.findAll { it.key.startsWith('com.mojang.blaze3d.') }
+		.collectEntries { from, to -> [(from.replace('.', '/')): to.replace('.', '/')] }
+renderpearlMoves += [
+	'.mulPose(Axis.'                                   : '.rotate(Axis.',
+	'pose.mulPose(new Quaternionf()'                   : 'pose.rotate(new Quaternionf()',
+	'pose.mulPose(spin)'                               : 'pose.rotate(spin)',
+	'InteractionResult.SwingSource.CLIENT'             : 'InteractionResult.SwingSource.PREDICTED',
+	'net.minecraft.client.gui.screens.options.WorldOptionsScreen' : 'net.minecraft.client.gui.screens.WorldOptionsScreen',
+]
+// 1.21.11 stuff, old names + our shims in src/shim-1.21.11
+def legacyMoves = [
+	'net.minecraft.client.renderer.block.BlockAndTintGetter'           : 'net.minecraft.world.level.BlockAndTintGetter',
+	'net.minecraft.client.renderer.block.dispatch.BlockStateModel'     : 'net.minecraft.client.renderer.block.model.BlockStateModel',
+	'net.minecraft.client.renderer.state.gui.'                         : 'net.minecraft.client.gui.render.state.',
+	'net.minecraft.client.renderer.state.level.CameraRenderState'      : 'net.minecraft.client.renderer.state.CameraRenderState',
+	'net.minecraft.client.renderer.state.level.LevelRenderState'       : 'net.minecraft.client.renderer.state.LevelRenderState',
+	'net.minecraft.client.renderer.state.level.QuadParticleRenderState': 'net.minecraft.client.renderer.state.QuadParticleRenderState',
+	'net.minecraft.client.renderer.state.level.WeatherRenderState'     : 'net.minecraft.client.renderer.state.WeatherRenderState',
+	'net.minecraft.client.resources.model.geometry.BakedQuad'          : 'net.minecraft.client.renderer.block.model.BakedQuad',
+	'com.mojang.blaze3d.IndexType'                                     : 'com.mojang.blaze3d.vertex.VertexFormat.IndexType',
+	'net.fabricmc.fabric.api.client.rendering.v1.level.'               : 'nz.temple.client.compat.legacy.level.',
+	'RenderPipeline.builder('                                          : 'nz.temple.client.compat.legacy.LegacyPipeline.builder(',
+	'RenderPipeline.Builder'                                           : 'nz.temple.client.compat.legacy.LegacyPipeline.Builder',
+	'VertexFormat.builder(0)'                                          : 'nz.temple.client.compat.legacy.LegacyVertexFormat.builder(0)',
+]
+legacyMoves += legacyMoves.findAll { it.key.startsWith('net.minecraft.') && !it.key.endsWith('.') }
+		.collectEntries { from, to -> [(from.replace('.', '/')): to.replace('.', '/')] }
+stonecutter.replacements {
+	renderpearlMoves.each { from, to ->
+		string(stonecutter.eval(stonecutter.current.version, '>=26.3')) { replace(from, to) }
+	}
+	legacyMoves.each { from, to ->
+		string(stonecutter.eval(stonecutter.current.version, '<26')) { replace(from, to) }
+	}
+	def mc = '((?:mc|minecraft)|(?:net\\.minecraft\\.client\\.)?Minecraft\\.getInstance\\(\\))'
+	regex(stonecutter.eval(stonecutter.current.version, '<26')) {
+		replace("\\b${mc}\\.gui\\.screen\\(\\)", '$1.screen')
+		reverse("\\b${mc}\\.screen(?![\\w.(])", '$1.gui.screen()')
+	}
+	regex(stonecutter.eval(stonecutter.current.version, '<26')) {
+		replace("\\b${mc}\\.gui\\.setScreen\\(", '$1.setScreen(')
+		reverse("\\b${mc}\\.setScreen\\(", '$1.gui.setScreen(')
+	}
+	regex(stonecutter.eval(stonecutter.current.version, '<26')) {
+		replace("\\b${mc}\\.gui\\.overlay\\(\\)", '$1.getOverlay()')
+		reverse("\\b${mc}\\.getOverlay\\(\\)", '$1.gui.overlay()')
+	}
+	def legacyRegex = { String from, String to, String back, String forth ->
+		regex(stonecutter.eval(stonecutter.current.version, '<26')) {
+			replace(from, to)
+			reverse(back, forth)
+		}
+	}
+	legacyRegex('\\bGuiGraphicsExtractor\\b', 'GuiGraphics', '\\bGuiGraphics\\b', 'GuiGraphicsExtractor')
+	[
+		text: 'drawString', centeredText: 'drawCenteredString', textWithBackdrop: 'drawStringWithBackdrop',
+		textWithWordWrap: 'drawWordWrap', horizontalLine: 'hLine', verticalLine: 'vLine', item: 'renderItem',
+		fakeItem: 'renderFakeItem', itemDecorations: 'renderItemDecorations', outline: 'renderOutline',
+		tooltip: 'renderTooltip', map: 'submitMapRenderState', entity: 'submitEntityRenderState',
+		extractDeferredElements: 'renderDeferredElements',
+	].each { from, to ->
+		legacyRegex("\\b(g|graphics|gfx)\\.${from}\\((?!\\))", "\$1.${to}(", "\\b(g|graphics|gfx)\\.${to}\\(", "\$1.${from}(")
+	}
+	[
+		extractRenderState: 'render', extractBackground: 'renderBackground', extractWidgetRenderState: 'renderWidget',
+		extractContents: 'renderContents',
+	].each { from, to ->
+		legacyRegex("\\bvoid ${from}\\(GuiGraphicsExtractor ", "void ${to}(GuiGraphics ", "\\bvoid ${to}\\(GuiGraphics ", "void ${from}(GuiGraphicsExtractor ")
+		legacyRegex("\\b(super|\\w+Widget)\\.${from}\\((g|graphics),", "\$1.${to}(\$2,", "\\b(super|\\w+Widget)\\.${to}\\((g|graphics),", "\$1.${from}(\$2,")
+	}
+	legacyRegex('\\bvoid extractImage\\(Font ', 'void renderImage(Font ', '\\bvoid renderImage\\(Font ', 'void extractImage(Font ')
+	[
+		extractWidgetRenderState: 'renderWidget', extractDefaultSprite: 'renderDefaultSprite', extractContents: 'renderContents',
+		extractListBackground: 'renderListBackground', extractPanorama: 'renderPanorama', extractBackground: 'renderBackground',
+		extractRenderStateWithTooltipAndSubtitles: 'renderWithTooltipAndSubtitles', extractScrollbar: 'renderScrollbar',
+		extractTooltipBackground: 'renderTooltipBackground', extractScrollingStringOverContents: 'renderScrollingStringOverContents',
+		extractContent: 'renderContent', extractItemHotbar: 'renderItemHotbar', extractCrosshair: 'renderCrosshair',
+		extractChat: 'renderChat', extractVignette: 'renderVignette', extractCameraOverlays: 'renderCameraOverlays',
+		extractPortalOverlay: 'renderPortalOverlay', extractConfusionOverlay: 'renderConfusionOverlay',
+		extractTextureOverlay: 'renderTextureOverlay', handleContainerInput: 'handleInventoryMouseClick',
+		submitHandsWithItems: 'renderHandsWithItems',
+	].each { from, to ->
+		regex(stonecutter.eval(stonecutter.current.version, '<26')) {
+			replace("([\";])${from}([\"(])", "\$1${to}\$2")
+			reverse('(?!)', 'unused')
+		}
+	}
+	def legacyRename = { String from, String to -> legacyRegex(from, to, '(?!)', 'unused') }
+	legacyRename('\\bContainerInput\\b', 'ClickType')
+	legacyRename('\\bextractIcon\\(', 'drawIcon(')
+	legacyRename('GuiGraphics(?:Extractor)?;text\\(', 'GuiGraphics;drawString(')
+	legacyRename('\\bHud\\b', 'Gui')
+	legacyRename('\\bPlayerFaceExtractor\\.extractRenderState\\(', 'PlayerFaceRenderer.draw(')
+	legacyRename('\\bPlayerFaceExtractor;', 'PlayerFaceRenderer;')
+	legacyRename('\\.levelExtractor\\b', '.levelRenderer')
+	legacyRename('(?:net\\.minecraft\\.client\\.renderer\\.extract\\.)?\\bLevelExtractor\\b', 'net.minecraft.client.renderer.LevelRenderer')
+	legacyRename('\\.materialInfo\\(\\)\\.(sprite|isTinted)\\(\\)', '.$1()')
+	legacyRename('\\bScreens\\.getWidgets\\(', 'Screens.getButtons(')
+	legacyRename('\\b((?:\\w+(?:\\(\\))?\\.)*\\w+)\\.(projectionMatrix|viewRotationMatrix|cullFrustum)\\b',
+			'nz.temple.client.compat.legacy.LegacyCamera.$2($1)')
+	legacyRename('\\bVec3\\.directionFromRotation\\(camera\\.xRot, camera\\.yRot\\)',
+			'Vec3.directionFromRotation(nz.temple.client.compat.legacy.LegacyCamera.xRot(), nz.temple.client.compat.legacy.LegacyCamera.yRot())')
+	legacyRename('\\b(?:\\w+(?:\\(\\))?\\.)+getViewRotationProjectionMatrix\\((\\w+)\\)',
+			'nz.temple.client.compat.legacy.LegacyCamera.viewRotationProjection($1)')
+	legacyRename('(\\w+)\\.getElement\\("(\\w+)"\\)\\.offset\\(\\)', 'nz.temple.client.compat.legacy.LegacyVertexFormat.offset($1, "$2")')
+	legacyRename('\\bDefaultVertexFormat\\.ENTITY\\b', 'DefaultVertexFormat.NEW_ENTITY')
+	legacyRename('\\b(\\w+)\\.putBakedQuad\\(', 'nz.temple.client.compat.legacy.LegacyQuads.put($1, ')
+	legacyRename('(?:net\\.minecraft\\.client\\.renderer\\.block\\.dispatch\\.)?\\bBlockStateModelPart\\b', 'net.minecraft.client.renderer.block.model.BlockModelPart')
+	legacyRename('(?:net\\.minecraft\\.util\\.)?\\bLightCoordsUtil\\b', 'net.minecraft.client.renderer.LightTexture')
+	legacyRename('\\.getModelManager\\(\\)\\.getBlockStateModelSet\\(\\)\\.get\\(', '.getBlockRenderer().getBlockModel(')
+	legacyRename('\\.particleMaterial\\(\\)\\.sprite\\(\\)', '.particleIcon()')
+	legacyRename('\\bScreenEvents\\.afterExtract\\(', 'ScreenEvents.afterRender(')
+	legacyRename('\\belement\\.extractRenderState\\(', 'element.render(')
+	legacyRename('\\bLivingEntityRenderLayerRegistrationCallback\\b', 'LivingEntityFeatureRendererRegistrationCallback')
+	legacyRename('\\bClientTooltipComponentCallback\\b', 'TooltipComponentCallback')
+	legacyRename('\\.extractEntityInInventoryFollowsMouse\\(', '.renderEntityInInventoryFollowsMouse(')
+	legacyRename('\\.nonEmptyItemCopyStream\\(\\)', '.nonEmptyStream()')
+	legacyRename('\\.handleContainerInput\\(', '.handleInventoryMouseClick(')
+	legacyRename('\\bfabric\\.api\\.client\\.keymapping\\.v1\\b', 'fabric.api.client.keybinding.v1')
+	legacyRename('\\bKeyMappingHelper\\b', 'KeyBindingHelper')
+	legacyRename('\\.registerKeyMapping\\(', '.registerKeyBinding(')
+	legacyRename('\\bChunkPos\\.pack\\(', 'ChunkPos.asLong(')
+	legacyRename('\\bChunkPos\\.containing\\(', 'new ChunkPos(')
+	legacyRename('\\b(getPos\\(\\)|pos)\\.pack\\(\\)', '$1.toLong()')
+	legacyRename('\\b(center|getPos\\(\\)|snapshot\\.pos\\(\\))\\.([xz])\\(\\)', '$1.$2')
+	[
+		'.gameRenderer.mainRenderTarget()': '.getMainRenderTarget()',
+		'.gameRenderer.mainCamera()'      : '.gameRenderer.getMainCamera()',
+		'.gameRenderer.levelLightmap()'   : '.gameRenderer.lightTexture().getTextureView()',
+	].each { from, to ->
+		string(stonecutter.eval(stonecutter.current.version, '<26')) { replace(from, to) }
+	}
+	regex(stonecutter.eval(stonecutter.current.version, '>=26.3')) {
+		replace('\\b(pass|p)\\.bindTexture\\(', '$1.setUniform(')
+		reverse('\\b(pass|p)\\.setUniform\\(([^,()]+), ([^,()]+(?:\\([^()]*\\))?), ([^,()]+(?:\\([^()]*\\))?)\\)', '$1.bindTexture($2, $3, $4)')
+	}
+	regex(stonecutter.eval(stonecutter.current.version, '>=26.3')) {
+		replace('\\.withSampler\\("(\\w+)"\\)', '.withUniform("$1", com.mojang.renderpearl.api.pipeline.UniformType.COMBINED_IMAGE_SAMPLER)')
+		reverse('\\.withUniform\\("(\\w+)", com\\.mojang\\.renderpearl\\.api\\.pipeline\\.UniformType\\.COMBINED_IMAGE_SAMPLER\\)', '.withSampler("$1")')
+	}
+}
+
+base {
+	archivesName = 'templenz'
+}
+
+loom {
+	splitEnvironmentSourceSets()
+
+	runs {
+		client {
+			if (project.hasProperty("world")) {
+				programArgs "--quickPlaySingleplayer", project.findProperty("world").toString()
+			}
+		}
+	}
+
+	mods {
+		"templenz" {
+			sourceSet sourceSets.main
+			sourceSet sourceSets.client
+		}
+	}
+}
+
+configurations {
+	bundle
+	implementation.extendsFrom bundle
+}
+
+dependencies {
+	minecraft "com.mojang:minecraft:${project.minecraft_version}"
+	if (obfuscatedMinecraft) {
+		mappings loom.officialMojangMappings()
+	}
+	bundle "fr.delthas:javamp3:1.0.1"
+	add(obfuscatedMinecraft ? "modImplementation" : "implementation", "net.fabricmc:fabric-loader:${project.loader_version}")
+	add(obfuscatedMinecraft ? "modImplementation" : "implementation", "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}")
+
+	testImplementation platform("org.junit:junit-bom:5.13.4")
+	testImplementation "org.junit.jupiter:junit-jupiter"
+	testRuntimeOnly "org.junit.platform:junit-platform-launcher"
+}
+
+// 26.3 compiles shaders to spirv so they need a bit of massaging
+def spirvShaders = stonecutter.eval(stonecutter.current.version, '>=26.3')
+tasks.withType(ProcessResources).configureEach {
+	inputs.property 'spirvShaders', spirvShaders
+	if (spirvShaders) {
+		filesMatching(['assets/*/shaders/**/*.vsh', 'assets/*/shaders/**/*.fsh']) {
+			filter { String line -> line.startsWith('#version') ? line + '\n#extension GL_ARB_separate_shader_objects : require' : line }
+		}
+		filesMatching(['assets/*/shaders/**/*.vsh', 'assets/*/shaders/**/*.fsh', 'assets/*/shaders/**/*.glsl']) {
+			filter { String line -> line.replaceFirst(/^(\s*)#moj_import\b/, '$1#include') }
+		}
+		doLast {
+			fileTree(destinationDir) { include 'assets/*/shaders/include/*.glsl' }.each { File include ->
+				def guard = include.name.toUpperCase(Locale.ROOT).replaceAll('[^A-Z0-9]', '_')
+				def text = include.text
+				if (text =~ /(?m)^#version[^\n]*/) {
+					include.text = text.replaceFirst(/(?m)^#version[^\n]*/, "#ifndef MINECRAFT_${guard}\n#define MINECRAFT_${guard}") + '\n#endif\n'
+				}
+			}
+		}
+	}
+}
+
+// mixins that dont exist on a version, see versions/*/gradle.properties
+def excludedMixins = ((findProperty('mixins_excluded') ?: '') as String).split(',')*.trim().findAll { it }
+tasks.withType(ProcessResources).configureEach {
+	def props = ["version": project.version, "mc_dep": project.mc_dep, "java_version": project.java_version]
+	inputs.properties props
+	inputs.property 'excludedMixins', excludedMixins.join(',')
+	filesMatching(["fabric.mod.json", "*.mixins.json"]) {
+		expand props
+	}
+	doLast {
+		fileTree(destinationDir) { include '*.mixins.json' }.each { File config ->
+			def json = new groovy.json.JsonSlurper().parse(config)
+			def removed = []
+			['mixins', 'client', 'server'].each { side ->
+				if (json[side] instanceof List) {
+					removed += json[side].findAll { it in excludedMixins }
+					json[side] = json[side].findAll { !(it in excludedMixins) }
+				}
+			}
+			def missing = excludedMixins - removed
+			if (missing && config.name.startsWith("templenz")) {
+				throw new GradleException("mixins_excluded names mixins not in ${config.name}: ${missing}")
+			}
+			config.text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(json))
+		}
+	}
+}
+
+jar {
+	from(rootProject.file('licenses')) {
+		into 'META-INF/licenses'
+	}
+	from({ configurations.bundle.collect { zipTree(it) } }) {
+		exclude 'META-INF/**'
+	}
+}
+
+// 1.21.11 lwjgl randomly crashes on java 25 so run each version on its own jdk
+tasks.withType(net.fabricmc.loom.task.AbstractRunTask).configureEach {
+	javaLauncher = javaToolchains.launcherFor {
+		languageVersion = JavaLanguageVersion.of(javaVersion)
+	}
+}
+
+tasks.withType(JavaCompile).configureEach {
+	it.options.release = javaVersion
+	it.options.compilerArgs += ["-Xmaxerrs", "100000"]
+}
+
+java {
+	sourceCompatibility = JavaVersion.toVersion(javaVersion)
+	targetCompatibility = JavaVersion.toVersion(javaVersion)
+}
+
+test {
+	useJUnitPlatform()
+	workingDir = rootProject.projectDir
+}
+
+def shimSources = rootProject.file("src/shim-${project.minecraft_version}/java")
+if (shimSources.isDirectory()) {
+	sourceSets.client.java.srcDir(shimSources)
+}
+
+// baritone stubs, compile only
+sourceSets {
+	compileStubs {
+		java.srcDirs = [rootProject.file('src/compileStubs/java')]
+	}
+}
+sourceSets.client.compileClasspath += sourceSets.compileStubs.output
